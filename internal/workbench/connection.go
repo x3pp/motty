@@ -323,8 +323,8 @@ type Options struct {
 	ADBDevices func(context.Context, string) ([]adb.Device, error)
 	// ADBConn builds the device tab's connection. Nil runs the installed adb.
 	ADBConn func(Host, func()) Connection
-	// LaunchADBMirror opens scrcpy for a device. Nil uses the installed scrcpy.
-	LaunchADBMirror func(string) error
+	// LaunchADBMirror opens scrcpy and reports its exit. Nil uses the installed scrcpy.
+	LaunchADBMirror func(context.Context, string) (*adb.Mirror, error)
 	// Log holds the program's recent log lines, for the diagnostics report. Nil
 	// leaves the report without any.
 	Log *diag.Log
@@ -1755,7 +1755,7 @@ func (state *State) apply(session *Session, status sshconn.Status) {
 		if previousPhase != sshconn.PhaseConnected && session.host.Protocol == protocolADB &&
 			session.host.AutoMirror && !session.mirrorOpened {
 			session.mirrorOpened = true
-			state.launchADBMirror(session.host)
+			state.launchADBMirror(session.host, true)
 		}
 	case sshconn.PhaseClosed:
 		session.closeSSHBrowser()

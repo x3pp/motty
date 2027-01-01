@@ -1120,7 +1120,7 @@ func (state *State) clickConnection(id gfx.ID) {
 		state.leaveClosedTerminalOnly()
 	case hitConnMirror:
 		if session.host.Protocol == protocolADB {
-			state.launchADBMirror(session.host)
+			state.launchADBMirror(session.host, true)
 		}
 	case hitConnRetry:
 		if state.canReconnect(session) {

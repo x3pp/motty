@@ -193,7 +193,7 @@ func (state *State) chooseHostMenu(id gfx.ID) {
 	case hitHostMenuSFTP:
 		state.openHostSFTPWindow(host)
 	case hitHostMenuMirror:
-		state.launchADBMirror(host)
+		state.launchADBMirror(host, false)
 	case hitHostMenuAddress:
 		state.copyConnectionText(connectionAddressAndPort(host))
 	case hitHostMenuName:

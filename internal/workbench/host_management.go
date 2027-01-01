@@ -703,6 +703,15 @@ func (state *State) saveEditedHost(updated, previous Host, notify bool) error {
 		state.replaceHost(index, updated, previous)
 		return &hostConfigCommitError{err: err}
 	}
+	// Only release the old endpoint after the edit has committed. A failed
+	// save restores the original sessions and must preserve their mirror.
+	if previous.Protocol == protocolADB && (updated.Protocol != protocolADB || adbMirrorKey(previous) != adbMirrorKey(updated)) {
+		key := adbMirrorKey(previous)
+		if m := state.adbMirrors[key]; m != nil && !state.hostSessionOpen(key) {
+			delete(state.adbMirrors, key)
+			m.close()
+		}
+	}
 	state.status = state.messages.HostUpdated + updated.Label
 	state.hostDataChanged()
 	return nil

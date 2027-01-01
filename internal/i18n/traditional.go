@@ -3283,8 +3283,10 @@ var traditionalTools = ToolsMessages{
 	ADBMirror:            "開啟螢幕鏡像",
 	ADBMirrorAuto:        "連線時自動開啟螢幕鏡像",
 	ADBScrcpyNotFound:    "找不到 scrcpy。請安裝 scrcpy，並將其加入 PATH。",
+	ADBDeviceOffline:     "裝置已離線。請重新連線後再試。",
+	ADBUnauthorized:      "請在裝置上允許偵錯後再試。",
 	ADBMirrorFailed:      "無法開啟螢幕鏡像。請確認裝置已連線並已授權除錯。",
-	ADBMirrorLaunchedFmt: "已用 scrcpy 開啟 %s。",
+	ADBMirrorLaunchedFmt: "正在為 %s 啟動 scrcpy。",
 	CopyADBSerial:        "複製序號",
 
 	TransferSentFmt:               "已傳送 %d 個檔案。",

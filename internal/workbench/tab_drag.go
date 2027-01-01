@@ -674,6 +674,7 @@ func (state *State) moveTabOut(drag tabDrag) {
 			return
 		}
 		if drag.peer.attachPayload(payload, drag.drop) {
+			state.pruneADBHostMirrors()
 			if drag.peer.options.Raise != nil {
 				drag.peer.options.Raise()
 			}
@@ -722,14 +723,18 @@ func (state *State) tearOffTab(workspace layoutcore.WorkspaceID, origin gfx.Poin
 	if !ok {
 		return
 	}
+	adopted := false
 	err := state.options.TearOff(origin, func(window *State) {
-		window.attachPayload(payload, tabDrop{kind: dropReorder})
+		adopted = window.attachPayload(payload, tabDrop{kind: dropReorder})
 	})
-	if err != nil {
+	if err != nil || !adopted {
 		state.attachPayload(payload, tabDrop{kind: dropReorder, boundary: position})
-		state.status = err.Error()
+		if err != nil {
+			state.status = err.Error()
+		}
 		return
 	}
+	state.pruneADBHostMirrors()
 	state.closeIfEmptied()
 }
 

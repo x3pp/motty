@@ -696,6 +696,8 @@ type ToolsMessages struct {
 	ADBMirror            string
 	ADBMirrorAuto        string
 	ADBScrcpyNotFound    string
+	ADBDeviceOffline     string
+	ADBUnauthorized      string
 	ADBMirrorFailed      string
 	ADBMirrorLaunchedFmt string
 	CopyADBSerial        string

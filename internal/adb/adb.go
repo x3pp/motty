@@ -25,10 +25,12 @@ import (
 )
 
 var (
-	ErrADBNotFound     = errors.New("adb executable not found")
-	ErrScrcpyNotFound  = errors.New("scrcpy executable not found")
-	ErrInvalidSelector = errors.New("invalid ADB device selector")
-	ErrConnectFailed   = errors.New("adb could not connect the wireless selector")
+	ErrADBNotFound        = errors.New("adb executable not found")
+	ErrScrcpyNotFound     = errors.New("scrcpy executable not found")
+	ErrInvalidSelector    = errors.New("invalid ADB device selector")
+	ErrDeviceOffline      = errors.New("device offline")
+	ErrDeviceUnauthorized = errors.New("device unauthorized")
+	ErrConnectFailed      = errors.New("adb could not connect the wireless selector")
 )
 
 const discoveryTimeout = 5 * time.Second
@@ -80,35 +82,55 @@ func NormalizeSelector(value string) (string, bool) {
 	return value, true
 }
 
-// Launch opens scrcpy in its own window for selector. The child is reaped when
-// it exits and is deliberately not tied to a connection: closing Motty must not
-// kill a mirror window already open.
-func (client Client) Launch(selector string) error {
+// Launch starts scrcpy. The context controls startup; Stop ends a running mirror.
+func (client Client) Launch(ctx context.Context, selector string) (*Mirror, error) {
 	selector, ok := NormalizeSelector(selector)
 	if !ok {
-		return ErrInvalidSelector
+		return nil, ErrInvalidSelector
 	}
 	adbExecutable, err := client.Executable()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	executable, err := client.ScrcpyExecutable()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if IsNetworkSelector(selector) {
-		if err := client.Connect(context.Background(), selector); err != nil {
-			return err
+		devices, err := client.Discover(ctx, selector)
+		if err != nil {
+			return nil, err
+		}
+		for _, device := range devices {
+			if device.Serial == selector && device.State != "device" {
+				switch device.State {
+				case "offline":
+					return nil, fmt.Errorf("%w: %s: %w", ErrConnectFailed, selector, ErrDeviceOffline)
+				case "unauthorized":
+					return nil, fmt.Errorf("%w: %s: %w", ErrConnectFailed, selector, ErrDeviceUnauthorized)
+				default:
+					return nil, fmt.Errorf("%w: %s (%s)", ErrConnectFailed, selector, device.State)
+				}
+			}
+		}
+	} else {
+		// Ensure the shared adb daemon is already running outside the mirror's
+		// supervisor/job so closing the mirror never terminates the global adb server.
+		if err := startADBServer(ctx, adbExecutable); err != nil {
+			return nil, fmt.Errorf("start adb server: %w", err)
 		}
 	}
 	command := scrcpyCommand(executable, selector)
 	command.Env = envWithADB(adbExecutable)
-	configureCommand(command)
-	if err := command.Start(); err != nil {
-		return fmt.Errorf("start scrcpy: %w", err)
-	}
-	go func() { _ = command.Wait() }()
-	return nil
+	return startMirror(ctx, command, mirrorHandshakeTimeout)
+}
+
+func startADBServer(ctx context.Context, executable string) error {
+	ctx, cancel := context.WithTimeout(ctx, discoveryTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, executable, "start-server")
+	configureCommand(cmd)
+	return cmd.Run()
 }
 
 // ScrcpyExecutable resolves the scrcpy program this computer has.
@@ -172,6 +194,7 @@ func (client Client) Devices(ctx context.Context) ([]Device, error) {
 	defer cancel()
 	command := exec.CommandContext(ctx, executable, "devices", "-l")
 	configureCommand(command)
+	command.WaitDelay = time.Second
 	output, err := command.CombinedOutput()
 	if err != nil {
 		return nil, fmt.Errorf("run adb devices: %w: %s", err, strings.TrimSpace(string(output)))
@@ -189,6 +212,7 @@ func (client Client) Connect(ctx context.Context, selector string) error {
 	defer cancel()
 	command := exec.CommandContext(ctx, executable, "connect", selector)
 	configureCommand(command)
+	command.WaitDelay = time.Second
 	output, err := command.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("run adb connect: %w: %s", err, strings.TrimSpace(string(output)))

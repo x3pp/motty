@@ -213,8 +213,12 @@ func TestLaunchStartsScrcpyWithTheSelector(t *testing.T) {
 	t.Setenv("MOTTY_SCRCPY_HELPER", "1")
 	t.Setenv("MOTTY_SCRCPY_MARKER", marker)
 	client := Client{ADB: executable, Scrcpy: executable}
-	if err := client.Launch("R58M123"); err != nil {
+	mirror, err := client.Launch(context.Background(), "R58M123")
+	if err != nil {
 		t.Fatal(err)
+	}
+	if mirror == nil {
+		t.Fatal("Launch returned no way to stop the mirror")
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for {
@@ -233,7 +237,7 @@ func TestLaunchStartsScrcpyWithTheSelector(t *testing.T) {
 }
 
 func TestLaunchRejectsAnInvalidSelectorBeforeStarting(t *testing.T) {
-	if err := (Client{Scrcpy: helperExecutable(t)}).Launch("bad selector"); !errors.Is(err, ErrInvalidSelector) {
+	if _, err := (Client{Scrcpy: helperExecutable(t)}).Launch(context.Background(), "bad selector"); !errors.Is(err, ErrInvalidSelector) {
 		t.Fatalf("Launch error = %v", err)
 	}
 }
@@ -453,14 +457,54 @@ func helperExecutable(t *testing.T) string {
 }
 
 func TestMain(m *testing.M) {
+	// A mirror launched by a test is started by a copy of this
+	// program, exactly as the application does it.
+	if os.Getenv("MOTTY_MIRROR_TEST_HANG") == "1" && len(os.Args) > 1 && os.Args[1] == MirrorSupervisorFlag {
+		time.Sleep(10 * time.Second)
+		os.Exit(1)
+	}
+	if path := os.Getenv("MOTTY_MIRROR_CRASH"); path != "" && len(os.Args) > 1 && os.Args[1] == MirrorSupervisorFlag {
+		if err := prepareMirrorGroup(); err != nil {
+			os.Exit(1)
+		}
+		child := exec.Command(os.Args[0], "--helper-sleep")
+		if err := child.Start(); err != nil {
+			os.Exit(2)
+		}
+		_ = os.WriteFile(path, []byte(strconv.Itoa(child.Process.Pid)), 0600)
+		os.Exit(3)
+	}
+	if code, ok := SuperviseMirror(os.Args[1:]); ok {
+		os.Exit(code)
+	}
+	if len(os.Args) > 2 && os.Args[1] == "--spawn-helper" {
+		child := exec.Command(os.Args[0], "--helper-sleep")
+		if err := child.Start(); err != nil {
+			os.Exit(2)
+		}
+		_ = os.WriteFile(os.Args[2], []byte(strconv.Itoa(child.Process.Pid)), 0600)
+		time.Sleep(time.Minute)
+	}
+	if len(os.Args) > 1 && os.Args[1] == "--helper-sleep" {
+		time.Sleep(time.Minute)
+		return
+	}
 	if os.Getenv("MOTTY_SCRCPY_HELPER") == "1" && len(os.Args) > 2 && os.Args[1] == "--serial" {
 		if marker := os.Getenv("MOTTY_SCRCPY_MARKER"); marker != "" {
 			_ = os.WriteFile(marker, []byte(os.Args[2]), 0o600)
+		}
+		if pid := os.Getenv("MOTTY_SCRCPY_PID"); pid != "" {
+			_ = os.WriteFile(pid, []byte(strconv.Itoa(os.Getpid())), 0o600)
+			time.Sleep(time.Minute)
 		}
 		return
 	}
 	if os.Getenv("MOTTY_ADB_HELPER") == "1" {
 		switch os.Args[1] {
+		case "start-server":
+			if os.Getenv("MOTTY_ADB_START_FAIL") == "1" {
+				os.Exit(1)
+			}
 		case "-s":
 			switch os.Args[3] {
 			case "shell":
@@ -485,6 +529,10 @@ func TestMain(m *testing.M) {
 			}
 			os.Stdout.WriteString("List of devices attached\nR58M123 device model:Test_Phone transport_id:1\n")
 		case "connect":
+			if path := os.Getenv("MOTTY_ADB_HANG"); path != "" {
+				_ = os.WriteFile(path, []byte(strconv.Itoa(os.Getpid())), 0600)
+				time.Sleep(time.Minute)
+			}
 			if marker := os.Getenv("MOTTY_ADB_CONNECT_MARKER"); marker != "" {
 				if file, err := os.OpenFile(marker, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
 					file.WriteString(os.Args[2] + "\n")

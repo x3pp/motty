@@ -3284,8 +3284,10 @@ var englishTools = ToolsMessages{
 	ADBMirror:            "Open screen mirroring",
 	ADBMirrorAuto:        "Open screen mirroring when connecting",
 	ADBScrcpyNotFound:    "scrcpy was not found. Install scrcpy and add it to PATH.",
+	ADBDeviceOffline:     "Device offline. Reconnect and try again.",
+	ADBUnauthorized:      "Allow debugging on the device and try again.",
 	ADBMirrorFailed:      "Could not open the screen. Check that the device is connected and authorized.",
-	ADBMirrorLaunchedFmt: "Opened %s in scrcpy.",
+	ADBMirrorLaunchedFmt: "Starting scrcpy for %s.",
 	CopyADBSerial:        "Copy serial number",
 
 	TransferSentFmt:               "Sent %d files.",

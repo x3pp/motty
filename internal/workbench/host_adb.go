@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
+	"sync"
 
 	"github.com/vivaui/viva/text"
 
@@ -22,7 +24,7 @@ func (state *State) clickADBMirror() {
 	if !ok || session.host.Protocol != protocolADB {
 		return
 	}
-	state.launchADBMirror(session.host)
+	state.launchADBMirror(session.host, true)
 }
 
 // scanADBDevices refreshes the host form's device list off the window thread.
@@ -76,40 +78,172 @@ func (state *State) adbError(err error, selector string) string {
 	switch {
 	case errors.Is(err, adb.ErrADBNotFound):
 		return state.messages.Tools.ADBNotFound
+	case errors.Is(err, adb.ErrDeviceOffline):
+		return state.messages.Tools.ADBDeviceOffline
+	case errors.Is(err, adb.ErrDeviceUnauthorized):
+		return state.messages.Tools.ADBUnauthorized
 	case errors.Is(err, adb.ErrConnectFailed):
 		return fmt.Sprintf(state.messages.Tools.ADBConnectFailedFmt, selector)
 	}
 	return state.messages.Tools.ADBDiscoveryFailed
 }
 
-// launchADBMirror opens scrcpy for one host. The action is explicit, so the
-// window is never spawned by connecting; a second request for the same host
-// while the first is starting is ignored. The result is a notice on the window
-// thread, since the launch runs off it.
-func (state *State) launchADBMirror(host Host) {
-	key := host.CatalogID
-	if key == "" {
-		key = host.Address
+// Each request owns one lifetime. Only the window thread touches the map.
+// The launch goroutine hands off Stop under mu even if the UI drops its post.
+type adbMirror struct {
+	sessionOwned  bool
+	running       bool
+	finished      chan struct{}
+	processExited <-chan struct{}
+	cancel        context.CancelFunc
+	mu            sync.Mutex
+	stop          func()
+}
+
+func (m *adbMirror) close() {
+	m.cancel()
+	m.mu.Lock()
+	stop := m.stop
+	m.stop = nil
+	m.mu.Unlock()
+	if stop != nil {
+		stop()
 	}
-	if state.adbMirroring == nil {
-		state.adbMirroring = make(map[string]bool)
-	}
-	if state.adbMirroring[key] {
+}
+
+// A device keeps the same selector when catalog records are merged.
+func adbMirrorKey(host Host) string {
+	return strings.TrimSpace(host.Address)
+}
+
+func (state *State) launchADBMirror(host Host, sessionOwned bool) {
+	key := adbMirrorKey(host)
+	if state.closed {
 		return
 	}
-	state.adbMirroring[key] = true
-	launch, selector := state.options.LaunchADBMirror, host.Address
+	if current := state.adbMirrors[key]; current != nil {
+		current.mu.Lock()
+		exited := current.processExited
+		current.mu.Unlock()
+		select {
+		case <-current.finished:
+		case <-exited:
+		default:
+			return
+		}
+		current.close()
+	}
+	if state.adbMirrors == nil {
+		state.adbMirrorExits = make(map[string]<-chan struct{})
+		state.adbMirrors = make(map[string]*adbMirror)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	request := &adbMirror{cancel: cancel, sessionOwned: sessionOwned, finished: make(chan struct{})}
+	previous := state.adbMirrorExits[key]
+	state.adbMirrorExits[key] = request.finished
+	state.adbMirrors[key] = request
+	launch := state.options.LaunchADBMirror
 	go func() {
-		err := launch(selector)
+		// Preserve the exit barrier across canceled and superseded requests.
+		if previous != nil {
+			<-previous
+		}
+		var process *adb.Mirror
+		err := ctx.Err()
+		if err == nil {
+			process, err = launch(ctx, host.Address)
+		}
+		if err == nil {
+			request.mu.Lock()
+			if ctx.Err() != nil {
+				request.mu.Unlock()
+				process.Stop()
+			} else {
+				request.processExited = process.Exited
+				request.stop = process.Stop
+				request.mu.Unlock()
+				if !state.aiPost(func(state *State) {
+					if state.adbMirrors[key] != request {
+						return
+					}
+					if request.sessionOwned && !state.hostSessionOpen(key) {
+						state.closeADBHostMirror(key)
+						return
+					}
+					request.running = true
+					state.showActionInfo(state.messages.Tools.ADBMirror, fmt.Sprintf(state.messages.Tools.ADBMirrorLaunchedFmt, host.Label))
+				}) {
+					request.close()
+				}
+			}
+			if process.Done != nil {
+				err = <-process.Done
+			} else {
+				<-ctx.Done()
+			}
+		}
+		close(request.finished)
 		state.aiPost(func(state *State) {
-			delete(state.adbMirroring, key)
-			if err != nil {
-				state.showActionFailure(state.messages.Tools.ADBMirror, err, state.adbMirrorError(err))
+			if state.adbMirrorExits[key] == request.finished {
+				delete(state.adbMirrorExits, key)
+			}
+			if state.adbMirrors[key] != request {
 				return
 			}
-			state.showActionInfo(state.messages.Tools.ADBMirror, fmt.Sprintf(state.messages.Tools.ADBMirrorLaunchedFmt, host.Label))
+			delete(state.adbMirrors, key)
+			cancel()
+			if err != nil {
+				for i := range state.sessions {
+					session := &state.sessions[i]
+					if session.host.Protocol == protocolADB && adbMirrorKey(session.host) == key {
+						session.mirrorOpened = false
+					}
+				}
+				detail := state.adbMirrorError(err)
+				if errors.Is(err, adb.ErrConnectFailed) {
+					detail = state.adbError(err, host.Address)
+				}
+				state.showActionFailure(state.messages.Tools.ADBMirror, err, detail)
+			}
 		})
 	}()
+}
+
+// hostSessionOpen reports whether a session of the host is still open.
+func (state *State) hostSessionOpen(key string) bool {
+	for index := range state.sessions {
+		if host := state.sessions[index].host; host.Protocol == protocolADB && adbMirrorKey(host) == key {
+			return true
+		}
+	}
+	return false
+}
+
+// closeADBHostMirror closes the host's mirror once none of its sessions is
+// open any more. A mirror opened from the host's menu, with no session open
+// at the time, is left to close with Motty.
+func (state *State) closeADBHostMirror(key string) {
+	mirror, ok := state.adbMirrors[key]
+	if !ok || !mirror.sessionOwned || state.hostSessionOpen(key) {
+		return
+	}
+	mirror.close()
+	delete(state.adbMirrors, key)
+}
+
+// pruneADBHostMirrors closes any session-owned external mirror whose host no
+// longer has an open session in this window.
+func (state *State) pruneADBHostMirrors() {
+	for key := range state.adbMirrors {
+		state.closeADBHostMirror(key)
+	}
+}
+
+func (state *State) stopExternalADBMirrors() {
+	for key, mirror := range state.adbMirrors {
+		delete(state.adbMirrors, key)
+		mirror.close()
+	}
 }
 
 // adbMirrorError explains a launch that failed.

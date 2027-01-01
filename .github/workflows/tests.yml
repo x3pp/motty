@@ -199,3 +199,6 @@ jobs:
         run: |
           go test ./internal/localshell -run 'TestBundledConPTY' -timeout 5m
           go test ./internal/selfupdate -run 'TestSignedPortableUpgrade|TestPortableUpgradeRejects|TestWindowsPortable' -timeout 5m
+      - name: Test Windows ADB mirror supervisor
+        working-directory: motty
+        run: go test -count=1 ./internal/adb -timeout 3m

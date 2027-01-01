@@ -792,11 +792,12 @@ type State struct {
 	// the deletion empties with it.
 	hostDeleteEmptyGroups bool
 
-	hostGroups    []hostGroup
-	hostSide      hostCatalogSide
-	hostLoginHint hostDefaultUserHintCache
-	hostsPanel    hostsPanel
-	adbMirroring  map[string]bool
+	hostGroups     []hostGroup
+	hostSide       hostCatalogSide
+	hostLoginHint  hostDefaultUserHintCache
+	hostsPanel     hostsPanel
+	adbMirrors     map[string]*adbMirror
+	adbMirrorExits map[string]<-chan struct{}
 	// panelDocks is the edge each side panel is docked to (dock_plan.go), and
 	// dockDragPanel is 1 plus the panel whose divider the pointer holds.
 	panelDocks     [sidePanelCount]panelDock
@@ -1757,6 +1758,7 @@ func (state *State) Close() {
 	state.vaultSSHAgentEnabled = false
 	state.closed = true
 	state.closeTabPreview()
+	state.stopExternalADBMirrors()
 	state.remote.auto.enabled = false
 	state.closeRemoteProcessDetails()
 	state.closeRemoteContainerDetails()
@@ -3391,12 +3393,20 @@ func (state *State) endSession(id uint32, keepPane bool) {
 			state.syncWorkspaceAutoTitle(workspaceID)
 		}
 	}
+	// The slot is cleared below, so the host is read before that happens.
+	mirrorKey := ""
+	if session.host.Protocol == protocolADB {
+		mirrorKey = adbMirrorKey(session.host)
+	}
 	// Delete rather than truncating an append: the vacated slot must not keep
 	// the closed session's terminal and scrollback reachable.
 	if session.notifyUnread {
 		defer state.options.Group.refreshTerminalDockBadge()
 	}
 	state.sessions = slices.Delete(state.sessions, index, index+1)
+	if mirrorKey != "" {
+		state.closeADBHostMirror(mirrorKey)
+	}
 	state.aiForgetClosedSession(id)
 	state.syncActiveSession()
 	state.fitTerminals()

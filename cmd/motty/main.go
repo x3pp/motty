@@ -14,6 +14,7 @@ import (
 	"github.com/vivaui/viva/app"
 	"github.com/vivaui/viva/gfx"
 	"motty/assets"
+	"motty/internal/adb"
 	"motty/internal/buildinfo"
 	"motty/internal/datadir"
 	"motty/internal/diag"
@@ -57,6 +58,9 @@ func deliver(application *app.Application) func(func()) {
 }
 
 func main() {
+	if code, ok := adb.SuperviseMirror(os.Args[1:]); ok {
+		os.Exit(code)
+	}
 	// AppKit requires the process's main thread for NSApplication, windows and
 	// status items. Pin the main goroutine before any setup that can yield; by
 	// the time app.RunApplication locks later, the scheduler may already have

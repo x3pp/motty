@@ -3284,8 +3284,10 @@ var chineseTools = ToolsMessages{
 	ADBMirror:            "打开屏幕镜像",
 	ADBMirrorAuto:        "连接时自动打开屏幕镜像",
 	ADBScrcpyNotFound:    "找不到 scrcpy。请安装 scrcpy，并将其加入 PATH。",
+	ADBDeviceOffline:     "设备已离线。请重新连接后再试。",
+	ADBUnauthorized:      "请在设备上允许调试后再试。",
 	ADBMirrorFailed:      "无法打开屏幕镜像。请确认设备已连接并已授权调试。",
-	ADBMirrorLaunchedFmt: "已用 scrcpy 打开 %s。",
+	ADBMirrorLaunchedFmt: "正在为 %s 启动 scrcpy。",
 	CopyADBSerial:        "复制序列号",
 
 	TransferSentFmt:               "已发送 %d 个文件。",
